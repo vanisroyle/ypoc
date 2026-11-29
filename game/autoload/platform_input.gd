@@ -38,6 +38,7 @@ var _touch_clock := 0.0
 ## boton pulsado menos de un fotograma y las escenas que sondean el estado (no el
 ## evento) nunca llegaban a verlo. Se suelta tras un pequeno margen.
 var _tap_release := 0.0
+var _right_release := 0.0
 var _flick_t := 0.0
 var _flick_dest := Vector2.ZERO
 var _flick_moved := false
@@ -146,7 +147,8 @@ func consume(event: InputEvent) -> void:
 				2:
 					_mouse_button(MOUSE_BUTTON_LEFT, false)
 				3:
-					_mouse_button(MOUSE_BUTTON_RIGHT, false)
+					if _buttons & (1 << (MOUSE_BUTTON_RIGHT - 1)):
+						_mouse_button(MOUSE_BUTTON_RIGHT, false)
 			_touch_state = 0
 			_pointer.progress = 0.0
 			if _controller < 0: _pointer.hide()
@@ -200,6 +202,11 @@ func _touch_position(position: Vector2) -> Vector2:
 
 
 func _process(delta: float) -> void:
+	if _right_release > 0.0:
+		_right_release -= delta
+		if _right_release <= 0.0:
+			_right_release = 0.0
+			_mouse_button(MOUSE_BUTTON_RIGHT, false)
 	if _tap_release > 0.0:
 		_tap_release -= delta
 		if _tap_release <= 0.0:
@@ -222,6 +229,10 @@ func _process(delta: float) -> void:
 			_pointer.progress = 0.0
 			if _controller < 0: _pointer.hide()
 			_mouse_button(MOUSE_BUTTON_RIGHT, true)
+			# Clic corto, no boton sostenido: el constructor del cuadro original consume
+			# un clic derecho aun pulsado como cancelacion inmediata, y el dedo sigue
+			# en la pantalla mucho despues de la conversion.
+			_right_release = 0.05
 		elif _touch_clock > 0.12:
 			_pointer.progress = _touch_clock / LONG_PRESS
 			_pointer.show()
