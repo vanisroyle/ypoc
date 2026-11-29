@@ -103,6 +103,13 @@ func _input(event: InputEvent) -> void:
 func consume(event: InputEvent) -> void:
 	_dispatching_touch = event is InputEventScreenTouch or event is InputEventScreenDrag
 	if event is InputEventScreenTouch:
+		if event.pressed and _flick_t > 0.0:
+			# un nuevo toque no debe redirigir el soltado pendiente del gesto anterior:
+			# se completa el recorrido antes de procesar el nuevo dedo
+			_flick_t = 0.0
+			cursor = _flick_dest
+			_motion()
+			_mouse_button(MOUSE_BUTTON_LEFT, false)
 		if event.pressed:
 			if _primary_touch < 0:
 				_primary_touch = event.index
