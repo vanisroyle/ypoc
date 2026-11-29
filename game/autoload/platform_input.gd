@@ -34,6 +34,10 @@ const TOUCH_DRAG := 14.0
 var _touch_state := 0      # 0 libre, 1 decidiendo, 2 izquierdo, 3 derecho (largo)
 var _touch_start := Vector2.ZERO
 var _touch_clock := 0.0
+## Soltado diferido del toque corto: bajar y subir en el mismo instante dejaba el
+## boton pulsado menos de un fotograma y las escenas que sondean el estado (no el
+## evento) nunca llegaban a verlo. Se suelta tras un pequeno margen.
+var _tap_release := 0.0
 var _pointer := Pointer.new()
 var _layer := CanvasLayer.new()
 var _controller := -1
@@ -114,9 +118,10 @@ func consume(event: InputEvent) -> void:
 			_motion()
 			match _touch_state:
 				1:
-					# toque corto: clic izquierdo completo al soltar
+					# toque corto: clic izquierdo; el soltado llega unos fotogramas
+					# despues para que las escenas que sondean el estado lo vean
 					_mouse_button(MOUSE_BUTTON_LEFT, true)
-					_mouse_button(MOUSE_BUTTON_LEFT, false)
+					_tap_release = 0.06
 				2:
 					_mouse_button(MOUSE_BUTTON_LEFT, false)
 				3:
@@ -135,7 +140,12 @@ func consume(event: InputEvent) -> void:
 			_touch_state = 2
 			_pointer.progress = 0.0
 			if _controller < 0: _pointer.hide()
+			# La presion nace donde bajo el dedo: si sale en la posicion ya arrastrada,
+			# el editor de mazos no levanta la carta que estaba bajo el toque inicial.
+			var dragged := cursor
+			cursor = _touch_position(_touch_start)
 			_mouse_button(MOUSE_BUTTON_LEFT, true)
+			cursor = dragged
 	elif event is InputEventJoypadMotion:
 		_controller = event.device
 		if event.axis == JOY_AXIS_LEFT_X: _axis.x = event.axis_value
@@ -169,6 +179,11 @@ func _touch_position(position: Vector2) -> Vector2:
 
 
 func _process(delta: float) -> void:
+	if _tap_release > 0.0:
+		_tap_release -= delta
+		if _tap_release <= 0.0:
+			_tap_release = 0.0
+			_mouse_button(MOUSE_BUTTON_LEFT, false)
 	if _touch_state == 1:
 		_touch_clock += delta
 		if _touch_clock >= LONG_PRESS:
