@@ -38,6 +38,9 @@ var _touch_clock := 0.0
 ## boton pulsado menos de un fotograma y las escenas que sondean el estado (no el
 ## evento) nunca llegaban a verlo. Se suelta tras un pequeno margen.
 var _tap_release := 0.0
+var _flick_t := 0.0
+var _flick_dest := Vector2.ZERO
+var _flick_moved := false
 var _pointer := Pointer.new()
 var _layer := CanvasLayer.new()
 var _controller := -1
@@ -120,14 +123,14 @@ func consume(event: InputEvent) -> void:
 				1:
 					if event.position.distance_to(_touch_start) > TOUCH_DRAG:
 						# deslizamiento rapido sin eventos de arrastre intermedios: se
-						# reconstruye la trayectoria (presion en el origen, movimiento y
-						# soltado aqui) o el destino nunca llega a enterarse del recorrido
-						var ended := cursor
+						# reconstruye la trayectoria repartida en el tiempo o las escenas
+						# que sondean estados verian presion y soltado en el mismo tic,
+						# con el puntero ya en el destino, y no levantarian la carta
+						_flick_dest = cursor
 						cursor = _touch_position(_touch_start)
 						_mouse_button(MOUSE_BUTTON_LEFT, true)
-						cursor = ended
-						_motion()
-						_mouse_button(MOUSE_BUTTON_LEFT, false)
+						_flick_t = 0.09
+						_flick_moved = false
 					else:
 						# toque corto: clic izquierdo; el soltado llega unos fotogramas
 						# despues para que las escenas que sondean el estado lo vean
@@ -194,6 +197,16 @@ func _process(delta: float) -> void:
 		_tap_release -= delta
 		if _tap_release <= 0.0:
 			_tap_release = 0.0
+			_mouse_button(MOUSE_BUTTON_LEFT, false)
+	if _flick_t > 0.0:
+		var prev := _flick_t
+		_flick_t -= delta
+		if not _flick_moved and prev > 0.05 and _flick_t <= 0.05:
+			_flick_moved = true
+			cursor = _flick_dest
+			_motion()
+		if _flick_t <= 0.0:
+			_flick_t = 0.0
 			_mouse_button(MOUSE_BUTTON_LEFT, false)
 	if _touch_state == 1:
 		_touch_clock += delta
