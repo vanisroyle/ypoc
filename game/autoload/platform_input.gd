@@ -10,17 +10,30 @@ const BUTTON_KEYS := {JOY_BUTTON_DPAD_UP: KEY_UP, JOY_BUTTON_DPAD_DOWN: KEY_DOWN
 
 class Pointer:
 	extends Node2D
+	var progress := 0.0
 	func _draw() -> void:
 		draw_circle(Vector2.ZERO, 7, Color(0, 0, 0, 0.8))
 		draw_arc(Vector2.ZERO, 6, 0, TAU, 24, Color.WHITE, 2, true)
 		draw_line(Vector2(-10, 0), Vector2(10, 0), Color.WHITE)
 		draw_line(Vector2(0, -10), Vector2(0, 10), Color.WHITE)
+		if progress > 0.0:
+			draw_arc(Vector2.ZERO, 13, -PI / 2, -PI / 2 + TAU * progress, 24,
+				Color(1, 0.85, 0.3), 3, true)
 
 var cursor := Vector2(400, 300)
 var _axis := Vector2.ZERO
 var _buttons := 0
 var _primary_touch := -1
 var _secondary_touch := -1
+## Mantener el dedo quieto es el boton derecho (convencion movil): el clic izquierdo
+## no se emite al bajar el dedo sino al levantarlo pronto o al arrastrar; si no, a los
+## LONG_PRESS segundos se convierte en derecho. Sin esto el tactil no podia colocar
+## cartas boca abajo ni abrir los menus que el original asigna al boton derecho.
+const LONG_PRESS := 0.45
+const TOUCH_DRAG := 14.0
+var _touch_state := 0      # 0 libre, 1 decidiendo, 2 izquierdo, 3 derecho (largo)
+var _touch_start := Vector2.ZERO
+var _touch_clock := 0.0
 var _pointer := Pointer.new()
 var _layer := CanvasLayer.new()
 var _controller := -1
@@ -64,6 +77,8 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and is_inside_tree():
 		_primary_touch = -1
 		_secondary_touch = -1
+		_touch_state = 0
+		_pointer.progress = 0.0
 		_joy_connection_changed(_controller, false)
 
 
@@ -84,17 +99,31 @@ func consume(event: InputEvent) -> void:
 		if event.pressed:
 			if _primary_touch < 0:
 				_primary_touch = event.index
+				_touch_state = 1
+				_touch_start = event.position
+				_touch_clock = 0.0
 				cursor = _touch_position(event.position)
 				_motion()
-				_mouse_button(MOUSE_BUTTON_LEFT, true)
 			elif _secondary_touch < 0:
 				_secondary_touch = event.index
-				_mouse_button(MOUSE_BUTTON_LEFT, false)
+				if _touch_state == 2: _mouse_button(MOUSE_BUTTON_LEFT, false)
+				_touch_state = 0
 				_mouse_button(MOUSE_BUTTON_RIGHT, true)
 		elif event.index == _primary_touch:
 			cursor = _touch_position(event.position)
 			_motion()
-			_mouse_button(MOUSE_BUTTON_LEFT, false)
+			match _touch_state:
+				1:
+					# toque corto: clic izquierdo completo al soltar
+					_mouse_button(MOUSE_BUTTON_LEFT, true)
+					_mouse_button(MOUSE_BUTTON_LEFT, false)
+				2:
+					_mouse_button(MOUSE_BUTTON_LEFT, false)
+				3:
+					_mouse_button(MOUSE_BUTTON_RIGHT, false)
+			_touch_state = 0
+			_pointer.progress = 0.0
+			if _controller < 0: _pointer.hide()
 			_primary_touch = -1
 		elif event.index == _secondary_touch:
 			_mouse_button(MOUSE_BUTTON_RIGHT, false)
@@ -102,6 +131,11 @@ func consume(event: InputEvent) -> void:
 	elif event is InputEventScreenDrag and event.index == _primary_touch:
 		cursor = _touch_position(event.position)
 		_motion()
+		if _touch_state == 1 and event.position.distance_to(_touch_start) > TOUCH_DRAG:
+			_touch_state = 2
+			_pointer.progress = 0.0
+			if _controller < 0: _pointer.hide()
+			_mouse_button(MOUSE_BUTTON_LEFT, true)
 	elif event is InputEventJoypadMotion:
 		_controller = event.device
 		if event.axis == JOY_AXIS_LEFT_X: _axis.x = event.axis_value
@@ -135,6 +169,17 @@ func _touch_position(position: Vector2) -> Vector2:
 
 
 func _process(delta: float) -> void:
+	if _touch_state == 1:
+		_touch_clock += delta
+		if _touch_clock >= LONG_PRESS:
+			_touch_state = 3
+			_pointer.progress = 0.0
+			if _controller < 0: _pointer.hide()
+			_mouse_button(MOUSE_BUTTON_RIGHT, true)
+		elif _touch_clock > 0.12:
+			_pointer.progress = _touch_clock / LONG_PRESS
+			_pointer.show()
+			_pointer.queue_redraw()
 	if _axis.length() > DEADZONE:
 		var speed := (_axis.length() - DEADZONE) / (1.0 - DEADZONE)
 		cursor += _axis.normalized() * minf(speed, 1.0) * CURSOR_SPEED * delta
