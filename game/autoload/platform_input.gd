@@ -118,10 +118,21 @@ func consume(event: InputEvent) -> void:
 			_motion()
 			match _touch_state:
 				1:
-					# toque corto: clic izquierdo; el soltado llega unos fotogramas
-					# despues para que las escenas que sondean el estado lo vean
-					_mouse_button(MOUSE_BUTTON_LEFT, true)
-					_tap_release = 0.06
+					if event.position.distance_to(_touch_start) > TOUCH_DRAG:
+						# deslizamiento rapido sin eventos de arrastre intermedios: se
+						# reconstruye la trayectoria (presion en el origen, movimiento y
+						# soltado aqui) o el destino nunca llega a enterarse del recorrido
+						var ended := cursor
+						cursor = _touch_position(_touch_start)
+						_mouse_button(MOUSE_BUTTON_LEFT, true)
+						cursor = ended
+						_motion()
+						_mouse_button(MOUSE_BUTTON_LEFT, false)
+					else:
+						# toque corto: clic izquierdo; el soltado llega unos fotogramas
+						# despues para que las escenas que sondean el estado lo vean
+						_mouse_button(MOUSE_BUTTON_LEFT, true)
+						_tap_release = 0.06
 				2:
 					_mouse_button(MOUSE_BUTTON_LEFT, false)
 				3:
