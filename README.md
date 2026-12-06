@@ -12,7 +12,7 @@ A Godot reimplementation of **Yugi the Destiny, Kaiba the Revenge and Joey the P
 
 - [What the game is](#what-the-game-is)
 - [Platforms](#platforms)
-- [Game data](#game-data)
+- [Getting the game resources](#getting-the-game-resources)
 - [Playing](#playing)
 - [Multiplayer](#multiplayer)
 - [Building](#building)
@@ -59,19 +59,66 @@ own copy of the games.
 The engine runs the OpenGL compatibility renderer; the Switch build ships both
 GL and Vulkan backends.
 
-## Game data
+## Getting the game resources
 
-No original game data is in this repository or in any distributed build — you
-supply your own copy. The launcher/import flow converts the original `Data.dat`,
-`Voice.dat` and `Region.dat` into WebP images, OGG audio and engine tables under
-**`PoC Data/resources/`**. One imported game is enough to play; import all three
-for the full collection.
+**Nothing from the original games is in this repository** — no card art, no
+voices, no music, not even the card database. Everything is extracted at import
+time from a copy of the original games that *you* supply. This is the required
+first step for any build, source checkout or prebuilt executable: without
+imported resources there is nothing to play.
+
+### What you need
+
+For each game you want to import, one of:
+
+- **An installed copy** of the original game — a folder containing the game
+  executable (`yugi_pc.exe` / `kaiba_pc.exe` / `joey_pc.exe`) together with
+  `data.dat`, `voice.dat` and `region.dat`, or
+- **The original CD** as an `.iso` file (7-Zip is required to unpack ISOs —
+  install `7z`/`p7zip` and make sure it is on your PATH).
+
+The games are the 2003–2004 Konami PC releases: *Yu-Gi-Oh! Power of Chaos:
+Yugi the Destiny*, *Kaiba the Revenge* and *Joey the Passion*. One imported game
+is enough to play; import all three for the full 1,113-card collection. Any
+region/language version works — additional language `voice.dat` files can be
+imported on top as extra voice packs.
+
+### How to import
+
+**Option A — in the app (easiest).** Run the game (from a prebuilt exe or from
+source, see [Building](#building)). With no resources present the launcher opens
+the **"Add your resources"** screen: pick each game, point it at the install
+folder or the ISO, and the built-in converter extracts everything into
+`PoC Data/resources/` — WebP images, OGG audio, engine tables and the card
+database. You can come back later to import more games or voice packs.
+
+**Option B — command line** (useful for automation or headless setups):
+
+```bash
+python -m pocx.import_games \
+  --yugi /path/to/yugi-install-or.iso \
+  --kaiba /path/to/kaiba-install-or.iso \
+  --joey /path/to/joey-install-or.iso \
+  --out "PoC Data/resources"
+```
+
+Any subset of the three `--yugi/--kaiba/--joey` flags works. Extra voice packs:
+`--voice yugi=/path/to/other-voice.dat` (repeatable). Run
+`python -m pocx.import_games --help` for the remaining options (`--replace`,
+`--reimport`, `--no-compact`…).
+
+### Where things live afterwards
 
 | Files | Location |
 | --- | --- |
 | Converted resources and engine data | `PoC Data/resources/` |
 | Saves, decks, collection, settings | `PoC Data/saves/`, `PoC Data/system.json` |
-| Bundled conversion tools | `PoC Data/tools/` |
+| Extra AI decks you add yourself | `PoC Data/ai_decks/<yugi\|kaiba\|joey>/` |
+
+The `PoC Data` folder is portable: copy it next to any build of the game (or
+keep it in the repo root when running from source) and everything works.
+Resources are imported once and shared by every build target — the same
+`PoC Data` serves the Windows exe, the web export and the handheld packages.
 
 ## Playing
 
@@ -110,20 +157,42 @@ See `tools/online/README.md` for deployment details.
 
 ## Building
 
-Requirements: **Godot 4.7.2** and **Python 3.12+**.
+Requirements:
 
-```powershell
+- **Godot 4.7.2** (exact version — the build scripts verify it; standard
+  stable build from [godotengine.org](https://godotengine.org/download), no
+  export templates needed for running from source)
+- **Python 3.12+** with the converter package installed (`pillow`, `numpy`
+  and `soundfile` come in as dependencies)
+- **7-Zip** (`7z`/`7zz` on PATH) — only if you import from ISO images
+
+```bash
 git clone https://github.com/vanisroyle/ypoc.git
 cd ypoc
 python -m pip install ./tools
+
+# 1. Import resources first — see "Getting the game resources" above.
+#    Either run the CLI import now, or skip this and use the in-app importer
+#    on first launch.
+
+# 2. Run from source:
+godot --path game
+#    or open the project in the editor:
 godot --editor --path game
 ```
 
-| Target | Script |
-| --- | --- |
-| Windows exe | `tools/build_windows.py` |
-| Web/PWA export (`dist/web/`) | `tools/build_web.sh` |
-| ARM64 handheld package | `tools/build_handheld.sh` |
+The game looks for `PoC Data/` next to the executable — when running from
+source that is the repo root, so resources imported there are picked up
+directly.
+
+### Release builds
+
+| Target | Script | Output |
+| --- | --- | --- |
+| Windows exe | `python tools/build_windows.py` | `PowerOfChaos.exe` + portable `PoC Data/` |
+| Web/PWA export | `tools/build_web.sh` | `dist/web/` static site |
+| ARM64 handheld package | `tools/build_handheld.sh` | muOS/Knulli/ROCKNIX package |
+| Nintendo Switch | `switch` branch | `.nro` homebrew + NSP forwarder |
 
 The web build splits card data into ~20 MB packs (`packs/*.pck`) downloaded at
 boot with an in-game progress screen, and splits `index.wasm` into parts
