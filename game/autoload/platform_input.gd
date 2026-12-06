@@ -10,17 +10,38 @@ const BUTTON_KEYS := {JOY_BUTTON_DPAD_UP: KEY_UP, JOY_BUTTON_DPAD_DOWN: KEY_DOWN
 
 class Pointer:
 	extends Node2D
+	var progress := 0.0
 	func _draw() -> void:
 		draw_circle(Vector2.ZERO, 7, Color(0, 0, 0, 0.8))
 		draw_arc(Vector2.ZERO, 6, 0, TAU, 24, Color.WHITE, 2, true)
 		draw_line(Vector2(-10, 0), Vector2(10, 0), Color.WHITE)
 		draw_line(Vector2(0, -10), Vector2(0, 10), Color.WHITE)
+		if progress > 0.0:
+			draw_arc(Vector2.ZERO, 13, -PI / 2, -PI / 2 + TAU * progress, 24,
+				Color(1, 0.85, 0.3), 3, true)
 
 var cursor := Vector2(400, 300)
 var _axis := Vector2.ZERO
 var _buttons := 0
 var _primary_touch := -1
 var _secondary_touch := -1
+## Mantener el dedo quieto es el boton derecho (convencion movil): el clic izquierdo
+## no se emite al bajar el dedo sino al levantarlo pronto o al arrastrar; si no, a los
+## LONG_PRESS segundos se convierte en derecho. Sin esto el tactil no podia colocar
+## cartas boca abajo ni abrir los menus que el original asigna al boton derecho.
+const LONG_PRESS := 0.45
+const TOUCH_DRAG := 14.0
+var _touch_state := 0      # 0 libre, 1 decidiendo, 2 izquierdo, 3 derecho (largo)
+var _touch_start := Vector2.ZERO
+var _touch_clock := 0.0
+## Soltado diferido del toque corto: bajar y subir en el mismo instante dejaba el
+## boton pulsado menos de un fotograma y las escenas que sondean el estado (no el
+## evento) nunca llegaban a verlo. Se suelta tras un pequeno margen.
+var _tap_release := 0.0
+var _right_release := 0.0
+var _flick_t := 0.0
+var _flick_dest := Vector2.ZERO
+var _flick_moved := false
 var _pointer := Pointer.new()
 var _layer := CanvasLayer.new()
 var _controller := -1
@@ -64,12 +85,12 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and is_inside_tree():
 		_primary_touch = -1
 		_secondary_touch = -1
+		_touch_state = 0
+		_pointer.progress = 0.0
 		_joy_connection_changed(_controller, false)
 
 
 func _input(event: InputEvent) -> void:
-	if (event is InputEventScreenTouch or event is InputEventScreenDrag) and is_instance_valid(Game._mobile_pointer):
-		return
 	if event is InputEventMouseMotion and event.device != InputEvent.DEVICE_ID_EMULATION:
 		_pointer.hide()
 		cursor = _touch_position(event.position)
@@ -83,20 +104,54 @@ func _input(event: InputEvent) -> void:
 func consume(event: InputEvent) -> void:
 	_dispatching_touch = event is InputEventScreenTouch or event is InputEventScreenDrag
 	if event is InputEventScreenTouch:
+		if event.pressed and _flick_t > 0.0:
+			# un nuevo toque no debe redirigir el soltado pendiente del gesto anterior:
+			# se completa el recorrido antes de procesar el nuevo dedo
+			_flick_t = 0.0
+			cursor = _flick_dest
+			_motion()
+			_mouse_button(MOUSE_BUTTON_LEFT, false)
 		if event.pressed:
 			if _primary_touch < 0:
 				_primary_touch = event.index
+				_touch_state = 1
+				_touch_start = event.position
+				_touch_clock = 0.0
 				cursor = _touch_position(event.position)
 				_motion()
-				_mouse_button(MOUSE_BUTTON_LEFT, true)
 			elif _secondary_touch < 0:
 				_secondary_touch = event.index
-				_mouse_button(MOUSE_BUTTON_LEFT, false)
+				if _touch_state == 2: _mouse_button(MOUSE_BUTTON_LEFT, false)
+				_touch_state = 0
 				_mouse_button(MOUSE_BUTTON_RIGHT, true)
 		elif event.index == _primary_touch:
 			cursor = _touch_position(event.position)
 			_motion()
-			_mouse_button(MOUSE_BUTTON_LEFT, false)
+			match _touch_state:
+				1:
+					if event.position.distance_to(_touch_start) > TOUCH_DRAG:
+						# deslizamiento rapido sin eventos de arrastre intermedios: se
+						# reconstruye la trayectoria repartida en el tiempo o las escenas
+						# que sondean estados verian presion y soltado en el mismo tic,
+						# con el puntero ya en el destino, y no levantarian la carta
+						_flick_dest = cursor
+						cursor = _touch_position(_touch_start)
+						_mouse_button(MOUSE_BUTTON_LEFT, true)
+						_flick_t = 0.09
+						_flick_moved = false
+					else:
+						# toque corto: clic izquierdo; el soltado llega unos fotogramas
+						# despues para que las escenas que sondean el estado lo vean
+						_mouse_button(MOUSE_BUTTON_LEFT, true)
+						_tap_release = 0.06
+				2:
+					_mouse_button(MOUSE_BUTTON_LEFT, false)
+				3:
+					if _buttons & (1 << (MOUSE_BUTTON_RIGHT - 1)):
+						_mouse_button(MOUSE_BUTTON_RIGHT, false)
+			_touch_state = 0
+			_pointer.progress = 0.0
+			if _controller < 0: _pointer.hide()
 			_primary_touch = -1
 		elif event.index == _secondary_touch:
 			_mouse_button(MOUSE_BUTTON_RIGHT, false)
@@ -104,6 +159,16 @@ func consume(event: InputEvent) -> void:
 	elif event is InputEventScreenDrag and event.index == _primary_touch:
 		cursor = _touch_position(event.position)
 		_motion()
+		if _touch_state == 1 and event.position.distance_to(_touch_start) > TOUCH_DRAG:
+			_touch_state = 2
+			_pointer.progress = 0.0
+			if _controller < 0: _pointer.hide()
+			# La presion nace donde bajo el dedo: si sale en la posicion ya arrastrada,
+			# el editor de mazos no levanta la carta que estaba bajo el toque inicial.
+			var dragged := cursor
+			cursor = _touch_position(_touch_start)
+			_mouse_button(MOUSE_BUTTON_LEFT, true)
+			cursor = dragged
 	elif event is InputEventJoypadMotion:
 		_controller = event.device
 		if event.axis == JOY_AXIS_LEFT_X: _axis.x = event.axis_value
@@ -137,6 +202,41 @@ func _touch_position(position: Vector2) -> Vector2:
 
 
 func _process(delta: float) -> void:
+	if _right_release > 0.0:
+		_right_release -= delta
+		if _right_release <= 0.0:
+			_right_release = 0.0
+			_mouse_button(MOUSE_BUTTON_RIGHT, false)
+	if _tap_release > 0.0:
+		_tap_release -= delta
+		if _tap_release <= 0.0:
+			_tap_release = 0.0
+			_mouse_button(MOUSE_BUTTON_LEFT, false)
+	if _flick_t > 0.0:
+		var prev := _flick_t
+		_flick_t -= delta
+		if not _flick_moved and prev > 0.05 and _flick_t <= 0.05:
+			_flick_moved = true
+			cursor = _flick_dest
+			_motion()
+		if _flick_t <= 0.0:
+			_flick_t = 0.0
+			_mouse_button(MOUSE_BUTTON_LEFT, false)
+	if _touch_state == 1:
+		_touch_clock += delta
+		if _touch_clock >= LONG_PRESS:
+			_touch_state = 3
+			_pointer.progress = 0.0
+			if _controller < 0: _pointer.hide()
+			_mouse_button(MOUSE_BUTTON_RIGHT, true)
+			# Clic corto, no boton sostenido: el constructor del cuadro original consume
+			# un clic derecho aun pulsado como cancelacion inmediata, y el dedo sigue
+			# en la pantalla mucho despues de la conversion.
+			_right_release = 0.05
+		elif _touch_clock > 0.12:
+			_pointer.progress = _touch_clock / LONG_PRESS
+			_pointer.show()
+			_pointer.queue_redraw()
 	if _axis.length() > DEADZONE:
 		var speed := (_axis.length() - DEADZONE) / (1.0 - DEADZONE)
 		cursor += _axis.normalized() * minf(speed, 1.0) * CURSOR_SPEED * delta
